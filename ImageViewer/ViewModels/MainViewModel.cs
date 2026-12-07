@@ -387,7 +387,7 @@ public partial class MainViewModel : ObservableObject
         _lastPixelY = y;
         PixelLocationText = $"X:{x}, Y:{y}";
         double[] raw = _imageModel.GetPixelRaw(x, y);
-        string values = string.Join(", ", raw.Select(FormatValue));
+        string values = string.Join(", ", raw.Select(FormatPixelValue));
         PixelValueText = $"({values})";
     }
 
@@ -705,7 +705,22 @@ public partial class MainViewModel : ObservableObject
         return parsed && scale > 0;
     }
 
-    /// <summary>统一格式化原始像素、统计值及特殊浮点值。</summary>
+    /// <summary>按原始像素类型生成可还原数值的状态栏文本，不限制有效数字。</summary>
+    /// <param name="value">从原始 Mat 读取的通道值。</param>
+    private string FormatPixelValue(double value)
+    {
+        if (!double.IsFinite(value))
+        {
+            return FormatValue(value);
+        }
+
+        // 32F 在读取时提升为 double，转回 float 可避免显示提升产生的多余尾数。
+        return _imageModel.Depth == OpenCvSharp.MatType.CV_32F
+            ? ((float)value).ToString("R", CultureInfo.CurrentCulture)
+            : value.ToString("R", CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>格式化 ROI 统计值及特殊浮点值。</summary>
     /// <param name="value">原始数值。</param>
     internal static string FormatValue(double value)
     {

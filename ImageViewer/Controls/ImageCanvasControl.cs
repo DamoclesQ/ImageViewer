@@ -16,6 +16,7 @@ public class ImageCanvasControl : FrameworkElement
 {
     private const double GridScale = 30.0;
     private const double PixelTextScale = 50.0;
+    private const double PixelTextPadding = 5.0;
     private const int PixelTextCacheLimit = 8192;
     private static readonly Typeface PixelTypeface = new("Consolas");
     private static readonly Pen GridPen = new(Brushes.LightGray, 1.0);
@@ -304,12 +305,12 @@ public class ImageCanvasControl : FrameworkElement
                     dc.DrawRectangle(TextBackground, null, new Rect(left + 2, top + 2, scale - 4, scale - 4));
                 }
 
-                dc.DrawText(text, new Point(left + 4, top + 4));
+                dc.DrawText(text, new Point(left + PixelTextPadding, top + (scale - text.Height) / 2));
             }
         }
     }
 
-    /// <summary>从原始通道值创建单个像素的文字，前景色取决于显示亮度。</summary>
+    /// <summary>优先保留格内留白和可读字号，按可用宽度减少像素文字的有效数字。</summary>
     /// <param name="x">原图像素横坐标。</param>
     /// <param name="y">原图像素纵坐标。</param>
     /// <param name="scale">像素格显示大小。</param>
@@ -317,20 +318,60 @@ public class ImageCanvasControl : FrameworkElement
     private FormattedText CreatePixelText(int x, int y, double scale, double dpi)
     {
         double[] raw = _vm!.ImageData.GetPixelRaw(x, y);
-        string[] lines = raw.Select(MainViewModel.FormatValue).ToArray();
-        string value = string.Join("\n", lines);
         Color color = _vm.ImageData.GetPixel(x, y);
         double luminance = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B;
         Brush foreground = _vm.IsUseTextBack || luminance >= 100 ? Brushes.Black : Brushes.White;
-        double fontSize = Math.Min(9.0, Math.Min((scale - 8) / (lines.Length * 1.4),
-            (scale - 8) / (lines.Max(line => line.Length) * 0.62)));
-        return new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            PixelTypeface, Math.Max(4, fontSize), foreground, dpi)
+        // 四通道保留 B、G、R、A 四行，使用较小字号为每行留出空间。
+        double preferredFontSize = raw.Length == 4 ? 8.0 : 9.0;
+        double availableSize = scale - PixelTextPadding * 2;
+        var lineSample = new FormattedText(string.Join("\n", raw.Select(_ => "0")),
+            CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            PixelTypeface, preferredFontSize, foreground, dpi);
+        double fontSize = preferredFontSize * Math.Min(1.0, availableSize / lineSample.Height);
+
+        string value = string.Join("\n", raw.Select(channel =>
+            FormatPixelOverlayValue(channel, fontSize, availableSize, dpi)));
+        var text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            PixelTypeface, fontSize, foreground, dpi);
+
+        // 科学计数法的指数仍可能较长，此时才进一步缩小字号。
+        if (text.WidthIncludingTrailingWhitespace > availableSize)
         {
-            MaxTextWidth = scale - 8,
-            MaxTextHeight = scale - 8,
-            Trimming = TextTrimming.CharacterEllipsis
-        };
+            text.SetFontSize(fontSize * availableSize / text.WidthIncludingTrailingWhitespace);
+        }
+
+        text.MaxTextWidth = availableSize;
+        text.MaxTextHeight = availableSize;
+        text.TextAlignment = TextAlignment.Left;
+        text.Trimming = TextTrimming.CharacterEllipsis;
+        return text;
+    }
+
+    /// <summary>从五位有效数字开始按实际宽度缩短数值，避免挤占像素格留白。</summary>
+    /// <param name="value">原始通道值。</param>
+    /// <param name="fontSize">优先使用的字号。</param>
+    /// <param name="availableWidth">扣除格内留白后的可用宽度。</param>
+    /// <param name="dpi">文字 DPI 比例。</param>
+    private static string FormatPixelOverlayValue(double value, double fontSize, double availableWidth, double dpi)
+    {
+        if (!double.IsFinite(value))
+        {
+            return MainViewModel.FormatValue(value);
+        }
+
+        string result = string.Empty;
+        for (int precision = 5; precision >= 1; precision--)
+        {
+            result = value.ToString($"G{precision}", CultureInfo.CurrentCulture);
+            var sample = new FormattedText(result, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                PixelTypeface, fontSize, Brushes.Black, dpi);
+            if (sample.WidthIncludingTrailingWhitespace <= availableWidth)
+            {
+                break;
+            }
+        }
+
+        return result;
     }
 
     /// <summary>标记连续缩放或平移，并延后恢复高质量采样。</summary>

@@ -21,6 +21,8 @@ public sealed class ImageModel : IDisposable
     public int Width => _mat.Width;
     public int Height => _mat.Height;
     public int Channels => _mat.Channels();
+    /// <summary>原始像素深度，用于按实际浮点类型保留数值显示精度。</summary>
+    public int Depth => _mat.Depth();
     public string? FilePath { get; private set; }
     public string? FileName => FilePath is null ? null : Path.GetFileName(FilePath);
     public bool IsLoaded => Source is not null && !_mat.Empty();
